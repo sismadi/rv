@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aplikasi Deteksi Objek dan Warna (TensorFlow.js)</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            background-color: #f0f0f0;
+        }
+        #main-container {
+            position: relative;
+            margin: 20px auto;
+            width: fit-content;
+            border: 1px solid #ccc;
+            background-color: #fff;
+        }
+        #webcam {
+            display: none; /* Video disembunyikan, hanya digunakan sebagai sumber input untuk canvas */
+        }
+        #detection-canvas {
+            background: #000;
+            display: block;
+        }
+        h1 {
+            color: #333;
+        }
+        #status {
+            font-weight: bold;
+            padding: 10px;
+            color: #d9534f;
+        }
+        .label-text {
+            color: white;
+            padding: 2px 5px;
+            font-size: 14px;
+            font-weight: bold;
+            background: rgba(0, 0, 0, 0.7);
+        }
+    </style>
+</head>
+<body>
+    <h1>Aplikasi Deteksi Objek dan Warna</h1>
+    <p id="status">Memuat model...</p>
+
+    <div id="main-container">
+        <video id="webcam" autoplay playsinline></video>
+        <canvas id="detection-canvas"></canvas>
+    </div>
+
+    <script>
+        const statusEl = document.getElementById('status');
+        const videoEl = document.getElementById('webcam');
+        const canvasEl = document.getElementById('detection-canvas');
+        const ctx = canvasEl.getContext('2d');
+        let model = undefined;
+        let running = false;
+
+        // Dimensi video dan canvas
+        const VIDEO_WIDTH = 640;
+        const VIDEO_HEIGHT = 480;
+
+        /**
+         * Mengambil warna tengah bounding box
+         * @param {number} x - koordinat X awal
+         * @param {number} y - koordinat Y awal
+         * @param {number} width - lebar bounding box
+         * @param {number} height - tinggi bounding box
+         * @returns {string} - string RGB warna (misal: "rgb(255, 0, 0)")
+         */
+        function getColorAtCenter(x, y, width, height) {
+            // Hitung posisi tengah
+            const centerX = Math.floor(x + width / 2);
+            const centerY = Math.floor(y + height / 2);
+            
+            // Ambil data piksel di tengah
+            const pixelData = ctx.getImageData(centerX, centerY, 1, 1).data;
+            const r = pixelData[0];
+            const g = pixelData[1];
+            const b = pixelData[2];
+            
+            return `rgb(${r}, ${g}, ${b})`;
+        }
+
+        /**
+         * Inisialisasi kamera dan model
+         */
+        async function init() {
+            try {
+                // 1. Memuat Model
+                model = await cocoSsd.load();
+                statusEl.textContent = 'Model berhasil dimuat. Mengakses kamera...';
+                
+                // 2. Akses Kamera
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    'audio': false,
+                    'video': {
+                        facingMode: 'user',
+                        width: VIDEO_WIDTH,
+                        height: VIDEO_HEIGHT
+                    }
+                });
+                videoEl.srcObject = stream;
+                
+                // 3. Tunggu hingga video siap
+                await new Promise((resolve) => {
+                    videoEl.onloadeddata = () => resolve();
+                });
+                
+                // Atur dimensi canvas
+                canvasEl.width = VIDEO_WIDTH;
+                canvasEl.height = VIDEO_HEIGHT;
+
+                statusEl.textContent = 'Aplikasi siap! Deteksi dimulai.';
+                statusEl.style.color = '#5cb85c';
+                running = true;
+                detectFrame(); // Mulai deteksi
+            } catch (error) {
+                console.error('Terjadi kesalahan:', error);
+                statusEl.textContent = `Gagal memuat atau mengakses kamera. Error: ${error.message}`;
+                statusEl.style.color = '#d9534f';
+            }
+        }
+
+        /**
+         * Fungsi loop deteksi
+         */
+        function detectFrame() {
+            if (!running) return;
+
+            // 1. Gambar frame video ke canvas
+            ctx.drawImage(videoEl, 0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+
+            // 2. Lakukan Deteksi
+            model.detect(canvasEl).then(predictions => {
+                
+                // Bersihkan canvas dari gambar sebelumnya (jika tidak digambar ulang dari video)
+                // Catatan: Karena kita sudah drawImage(videoEl), ini tidak terlalu diperlukan, tapi membantu untuk memastikan.
+                // ctx.clearRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT); 
+
+                predictions.forEach(prediction => {
+                    const [x, y, width, height] = prediction.bbox;
+                    
+                    // --- Deteksi Objek (COCO-SSD) ---
+                    
+                    // Gambar Bounding Box
+                    ctx.strokeStyle = '#00FFFF'; // Biru Cyan
+                    ctx.lineWidth = 4;
+                    ctx.strokeRect(x, y, width, height);
+
+                    // --- Deteksi Warna Sederhana ---
+                    const centerColor = getColorAtCenter(x, y, width, height);
+                    
+                    // --- Teks Label ---
+                    const labelText = `${prediction.class} (${(prediction.score * 100).toFixed(1)}%) - Warna: ${centerColor}`;
+                    
+                    // Atur properti teks
+                    ctx.fillStyle = '#00FFFF';
+                    ctx.font = '18px Arial';
+                    
+                    // Gambar background untuk label
+                    ctx.fillRect(x, y > 10 ? y - 25 : y + height + 5, ctx.measureText(labelText).width + 10, 25);
+
+                    // Gambar teks label
+                    ctx.fillStyle = '#000000';
+                    ctx.fillText(labelText, x + 5, y > 10 ? y - 5 : y + height + 22);
+                });
+
+                // Ulangi loop
+                requestAnimationFrame(detectFrame);
+            });
+        }
+
+        // Mulai inisialisasi ketika halaman dimuat
+        window.onload = init;
+    </script>
+</body>
+</html>
